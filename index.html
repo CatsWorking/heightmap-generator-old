@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Heightmap Generator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #0f172a;
+            color: #f8fafc;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        }
+        canvas {
+            image-rendering: auto;
+            max-width: 100%;
+            height: auto;
+            box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.5);
+            background: #000;
+        }
+        .control-panel::-webkit-scrollbar {
+            width: 6px;
+        }
+        .control-panel::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col md:flex-row">
+
+    <!-- Sidebar Controls -->
+    <aside class="w-full md:w-80 bg-slate-900 p-6 border-r border-slate-800 overflow-y-auto control-panel max-h-screen">
+        <h1 class="text-2xl font-bold mb-6 text-blue-400">NoiseGen Pro</h1>
+        
+        <div class="space-y-6">
+            <section>
+                <label class="block text-sm font-medium mb-2 uppercase tracking-wider text-slate-400">Seed</label>
+                <input type="text" id="seedInput" value="organic-terrain-99" 
+                    class="w-full bg-slate-800 border border-slate-700 rounded p-2 focus:ring-2 focus:ring-blue-500 outline-none">
+            </section>
+
+            <section>
+                <label class="block text-sm font-medium mb-2 uppercase tracking-wider text-slate-400">Resolution</label>
+                <div class="flex gap-2">
+                    <input type="number" id="resW" value="512" class="w-1/2 bg-slate-800 border border-slate-700 rounded p-2 outline-none">
+                    <input type="number" id="resH" value="512" class="w-1/2 bg-slate-800 border border-slate-700 rounded p-2 outline-none">
+                </div>
+            </section>
+
+            <section>
+                <label class="block text-sm font-medium mb-2 uppercase tracking-wider text-slate-400">Noise Type</label>
+                <select id="noiseType" class="w-full bg-slate-800 border border-slate-700 rounded p-2 outline-none cursor-pointer">
+                    <option value="perlin">Perlin (Organic)</option>
+                    <option value="voronoi">Voronoi (Cells)</option>
+                    <option value="cracked">Cracked (Ridges)</option>
+                    <option value="gabor">Gabor (Textural)</option>
+                    <option value="crater">Crater (Impacts)</option>
+                    <option value="turbulence">Turbulence (Gas/Clouds)</option>
+                    <option value="marble">Marble (Veined)</option>
+                </select>
+            </section>
+
+            <section class="space-y-4">
+                <div>
+                    <div class="flex justify-between">
+                        <label class="text-sm font-medium text-slate-400">Scale</label>
+                        <span id="scaleVal" class="text-xs text-blue-400">5.0</span>
+                    </div>
+                    <input type="range" id="scale" min="0.1" max="50" step="0.1" value="5.0" class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer">
+                </div>
+
+                <div>
+                    <div class="flex justify-between">
+                        <label class="text-sm font-medium text-slate-400">Detail (Octaves)</label>
+                        <span id="octaveVal" class="text-xs text-blue-400">4</span>
+                    </div>
+                    <input type="range" id="octaves" min="1" max="8" step="1" value="4" class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer">
+                </div>
+
+                <div>
+                    <div class="flex justify-between">
+                        <label class="text-sm font-medium text-slate-400">Intensity</label>
+                        <span id="intensityVal" class="text-xs text-blue-400">1.0</span>
+                    </div>
+                    <input type="range" id="intensity" min="0" max="2" step="0.1" value="1.0" class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer">
+                </div>
+            </section>
+
+            <button id="generateBtn" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-lg transition-all shadow-lg shadow-blue-900/20 active:scale-95">
+                Generate Map
+            </button>
+            
+            <button id="downloadBtn" class="w-full bg-slate-700 hover:bg-slate-600 text-white font-medium py-2 rounded-lg transition-all">
+                Download PNG
+            </button>
+        </div>
+    </aside>
+
+    <!-- Canvas Preview -->
+    <main class="flex-1 flex flex-col items-center justify-center p-4 md:p-12 overflow-hidden">
+        <div id="status" class="mb-4 text-slate-400 text-sm italic">Ready</div>
+        <div class="relative bg-black rounded-lg overflow-hidden border-4 border-slate-800">
+            <canvas id="mainCanvas"></canvas>
+        </div>
+        <div class="mt-6 flex gap-4 text-xs uppercase tracking-widest text-slate-500">
+            <span>High Fidelity Randomness Active</span>
+        </div>
+    </main>
+
+    <script>
+        class NoiseEngine {
+            constructor(seed = "default") {
+                this.setSeed(seed);
+            }
+
+            // More robust PCG-like hash to avoid "fabric/grid" artifacts
+            hash(x, y) {
+                let hx = Math.imul(x, 0x85ebca6b) ^ Math.imul(y, 0xc2b2ae35) ^ this.seed;
+                hx = Math.imul(hx ^ (hx >>> 16), 0x85ebca6b);
+                hx = Math.imul(hx ^ (hx >>> 13), 0xc2b2ae35);
+                return ((hx ^ (hx >>> 16)) >>> 0) / 4294967296;
+            }
+
+            setSeed(seed) {
+                let h = 2166136261;
+                for(let i = 0; i < seed.length; i++) {
+                    h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+                }
+                this.seed = h >>> 0;
+
+                // Improved permutation shuffle
+                this.p = new Uint8Array(512);
+                const permutation = new Uint8Array(256);
+                for(let i=0; i<256; i++) permutation[i] = i;
+                
+                let s = this.seed;
+                for(let i=255; i>0; i--) {
+                    s = Math.imul(s, 0x5deece66d) + 11 | 0;
+                    const j = Math.abs(s) % (i + 1);
+                    [permutation[i], permutation[j]] = [permutation[j], permutation[i]];
+                }
+
+                for(let i=0; i<512; i++) {
+                    this.p[i] = permutation[i & 255];
+                }
+            }
+
+            fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+            lerp(t, a, b) { return a + t * (b - a); }
+            grad(hash, x, y) {
+                const h = hash & 15;
+                const u = h < 8 ? x : y;
+                const v = h < 4 ? y : h === 12 || h === 14 ? x : 0;
+                return ((h & 1) === 0 ? u : -u) + ((h & 2) === 0 ? v : -v);
+            }
+
+            perlin(x, y) {
+                const X = Math.floor(x) & 255;
+                const Y = Math.floor(y) & 255;
+                x -= Math.floor(x);
+                y -= Math.floor(y);
+                const u = this.fade(x);
+                const v = this.fade(y);
+
+                const aa = this.p[this.p[X] + Y];
+                const ab = this.p[this.p[X] + Y + 1];
+                const ba = this.p[this.p[X + 1] + Y];
+                const bb = this.p[this.p[X + 1] + Y + 1];
+
+                return this.lerp(v, 
+                    this.lerp(u, this.grad(aa, x, y), this.grad(ba, x - 1, y)),
+                    this.lerp(u, this.grad(ab, x, y - 1), this.grad(bb, x - 1, y - 1))
+                );
+            }
+
+            voronoi(x, y, mode = 'cells') {
+                const xi = Math.floor(x);
+                const yi = Math.floor(y);
+                let minDist = 8.0;
+                let minDist2 = 8.0;
+
+                for (let j = -1; j <= 1; j++) {
+                    for (let i = -1; i <= 1; i++) {
+                        const px = xi + i;
+                        const py = yi + j;
+                        const ox = this.hash(px, py);
+                        const oy = this.hash(px + 100, py + 100);
+                        
+                        const dx = px + ox - x;
+                        const dy = py + oy - y;
+                        const d = dx*dx + dy*dy;
+
+                        if (d < minDist) {
+                            minDist2 = minDist;
+                            minDist = d;
+                        } else if (d < minDist2) {
+                            minDist2 = d;
+                        }
+                    }
+                }
+                
+                if (mode === 'cracked') return Math.sqrt(minDist2) - Math.sqrt(minDist);
+                return Math.sqrt(minDist);
+            }
+
+            gabor(x, y) {
+                let total = 0;
+                const frequency = 1.5;
+                // Higher sample count and randomized orientations to prevent "fabric" look
+                for(let i=0; i<8; i++) {
+                    const angle = this.hash(i, this.seed) * Math.PI * 2.0;
+                    const cosA = Math.cos(angle);
+                    const sinA = Math.sin(angle);
+                    
+                    // Add random offsets to the kernels
+                    const ox = this.hash(i, 5) * 10;
+                    const oy = this.hash(i, 10) * 10;
+                    
+                    const tx = (x + ox) * cosA + (y + oy) * sinA;
+                    const ty = -(x + ox) * sinA + (y + oy) * cosA;
+                    
+                    const envelope = Math.exp(-2.0 * (tx*tx + ty*ty));
+                    const carrier = Math.cos(2 * Math.PI * frequency * tx);
+                    total += envelope * carrier;
+                }
+                return total;
+            }
+
+            crater(x, y) {
+                const v = this.voronoi(x, y, 'cells');
+                const rim = 1.0 - Math.abs(v - 0.25) / 0.15;
+                const floor = v < 0.25 ? -0.4 : 0;
+                return Math.max(floor, Math.min(1, rim * 0.6));
+            }
+
+            fbm(x, y, octaves, noiseFunc) {
+                let value = 0;
+                let amplitude = 0.5;
+                let freq = 1.0;
+                for (let i = 0; i < octaves; i++) {
+                    value += amplitude * noiseFunc(x * freq, y * freq);
+                    freq *= 2.1; // Slighting non-integer to break symmetry
+                    amplitude *= 0.45;
+                }
+                return value;
+            }
+        }
+
+        const canvas = document.getElementById('mainCanvas');
+        const ctx = canvas.getContext('2d');
+        const engine = new NoiseEngine();
+
+        const controls = {
+            seed: document.getElementById('seedInput'),
+            resW: document.getElementById('resW'),
+            resH: document.getElementById('resH'),
+            type: document.getElementById('noiseType'),
+            scale: document.getElementById('scale'),
+            octaves: document.getElementById('octaves'),
+            intensity: document.getElementById('intensity'),
+            generate: document.getElementById('generateBtn'),
+            download: document.getElementById('downloadBtn'),
+            status: document.getElementById('status')
+        };
+
+        const updateLabels = () => {
+            document.getElementById('scaleVal').textContent = controls.scale.value;
+            document.getElementById('octaveVal').textContent = controls.octaves.value;
+            document.getElementById('intensityVal').textContent = controls.intensity.value;
+        };
+
+        const generateHeightmap = async () => {
+            controls.status.textContent = "Calculating Noise...";
+            controls.generate.disabled = true;
+            await new Promise(r => setTimeout(r, 16));
+
+            const w = parseInt(controls.resW.value) || 512;
+            const h = parseInt(controls.resH.value) || 512;
+            const scale = parseFloat(controls.scale.value);
+            const octaves = parseInt(controls.octaves.value);
+            const intensity = parseFloat(controls.intensity.value);
+            const type = controls.type.value;
+            
+            canvas.width = w;
+            canvas.height = h;
+            engine.setSeed(controls.seed.value);
+
+            const imageData = ctx.createImageData(w, h);
+            const data = imageData.data;
+
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    const nx = (x / w) * scale;
+                    const ny = (y / h) * scale;
+                    let val = 0;
+
+                    switch(type) {
+                        case 'perlin':
+                            val = (engine.fbm(nx, ny, octaves, (ax, ay) => engine.perlin(ax, ay)) + 0.6);
+                            break;
+                        case 'voronoi':
+                            val = engine.voronoi(nx, ny, 'cells');
+                            break;
+                        case 'cracked':
+                            val = engine.voronoi(nx, ny, 'cracked') * 1.8;
+                            break;
+                        case 'gabor':
+                            val = engine.fbm(nx, ny, octaves, (ax, ay) => engine.gabor(ax, ay)) + 0.5;
+                            break;
+                        case 'crater':
+                            val = engine.fbm(nx, ny, octaves, (ax, ay) => engine.crater(ax, ay)) + 0.4;
+                            break;
+                        case 'turbulence':
+                            val = engine.fbm(nx, ny, octaves, (ax, ay) => Math.abs(engine.perlin(ax, ay))) * 1.5;
+                            break;
+                        case 'marble':
+                            const turb = engine.fbm(nx, ny, octaves, (ax, ay) => engine.perlin(ax, ay));
+                            val = (Math.sin(nx * 4 + turb * 8) + 1) / 2;
+                            break;
+                    }
+
+                    val *= intensity;
+                    const pixelVal = Math.max(0, Math.min(255, val * 255));
+                    
+                    const idx = (y * w + x) * 4;
+                    data[idx] = pixelVal;
+                    data[idx + 1] = pixelVal;
+                    data[idx + 2] = pixelVal;
+                    data[idx + 3] = 255;
+                }
+            }
+
+            ctx.putImageData(imageData, 0, 0);
+            controls.status.textContent = `Rendering complete: ${w}x${h}`;
+            controls.generate.disabled = false;
+        };
+
+        controls.generate.addEventListener('click', generateHeightmap);
+        [controls.scale, controls.octaves, controls.intensity].forEach(el => {
+            el.addEventListener('input', updateLabels);
+        });
+        controls.download.addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = `noise_${Date.now()}.png`;
+            link.href = canvas.toDataURL();
+            link.click();
+        });
+
+        updateLabels();
+        generateHeightmap();
+    </script>
+</body>
+</html>
